@@ -10,9 +10,10 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 
-const KEYWORD = '갤럭시s25';
-const CATALOG_NVMID = '52628743955';
-const TARGET_PRODUCT_ID = '11829749361'; // 캐탈로그 가격비교 목록에서 클릭할 상품
+const KEYWORD = '장난감';
+const CATALOG_NVMID = '58023816980';
+const CATALOG_CATID = ''; // 선택: catId=50004642 등으로 보조 검색
+const TARGET_PRODUCT_ID = '386706735'; // 보리보리 m.boribori.co.kr/product/386706735
 
 function getProfilePath(): string {
   const p = path.join(os.tmpdir(), 'prb-catalog-price-rank');
@@ -44,44 +45,45 @@ async function main() {
   try {
     await page.setViewport({ width: 1920, height: 1080 });
 
-    // 1. 네이버 메인 진입
-    console.log('🧭 네이버 메인 진입');
-    await page.goto('https://www.naver.com/', { waitUntil: 'domcontentloaded', timeout: 25000 });
+    // 1. m.naver.com 메인 진입
+    console.log('🧭 m.naver.com 진입 (키워드 검색 → 모바일 쇼핑탭)');
+    await page.goto('https://m.naver.com/', { waitUntil: 'domcontentloaded', timeout: 25000 });
     await delay(1000 + Math.random() * 800);
 
-    // 2. 검색창 클릭 후 키워드 입력
-    const searchRect = await page.evaluate(() => {
-      const input = document.querySelector<HTMLInputElement>('input[name="query"]');
-      if (!input) return null;
-      const r = input.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    });
-    if (!searchRect) {
-      console.log('❌ 검색 입력창 없음');
+    // 2. 검색창(MM_SEARCH_FAKE) 포커스 → 키워드 직접 타이핑 → 엔터
+    const inputSelector = '#MM_SEARCH_FAKE';
+    try {
+      await page.waitForSelector(inputSelector, { timeout: 5000 });
+    } catch {
+      console.log('❌ 검색 입력창(MM_SEARCH_FAKE) 없음');
       return;
     }
-    await delay(250 + Math.random() * 300);
-    await humanClick(page, searchRect.x, searchRect.y);
-    await delay(350 + Math.random() * 350);
+    await page.focus(inputSelector);
+    await delay(400 + Math.random() * 300);
     await humanType(page, KEYWORD);
-    await delay(200 + Math.random() * 200);
+    await delay(250 + Math.random() * 200);
     await page.keyboard.press('Enter');
 
-    console.log('⏳ 검색 결과 대기...');
+    console.log('⏳ 검색 결과 대기 (m.search.naver.com)...');
     try {
       await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 12000 });
     } catch {}
-    await delay(800 + Math.random() * 800);
+    await delay(1500 + Math.random() * 800);
 
-    await humanScroll(page, 120 + Math.random() * 150);
-    await delay(350 + Math.random() * 400);
+    // "네이버 가격비교 더보기"가 아래에 있을 수 있으므로 스크롤
+    await humanScroll(page, 300 + Math.random() * 200);
+    await delay(500 + Math.random() * 400);
 
-    // 3. 쇼핑탭 클릭
-    console.log('🛒 쇼핑탭 이동');
+    // 3. "네이버 가격비교 더보기" 클릭 → msearch.shopping.naver.com (shopping.naver.com/ns/home X)
+    console.log('🛒 네이버 가격비교 더보기 클릭 → 모바일 쇼핑탭');
     let clicked = false;
     for (let attempt = 1; attempt <= 5; attempt++) {
       const linkRect = await page.evaluate(() => {
-        const link = document.querySelector<HTMLAnchorElement>('a[href*="search.shopping.naver.com"]');
+        // m.search.naver.com 검색 결과에서 "네이버 가격비교 더보기" 링크 (msearch.shopping.naver.com/search/all)
+        const candidates = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="msearch.shopping.naver.com"]'));
+        let link = candidates.find((a) => (a.textContent || '').includes('네이버 가격비교 더보기') || (a.textContent || '').includes('가격비교 더보기'));
+        if (!link) link = candidates.find((a) => (a.href || '').includes('/search/all'));
+        if (!link) link = candidates[0];
         if (!link) return null;
         link.removeAttribute('target');
         link.scrollIntoView({ block: 'center', behavior: 'auto' });
@@ -104,13 +106,30 @@ async function main() {
       }
     }
     if (!clicked) {
-      console.log('❌ 쇼핑탭 링크 없음');
+      const debug = await page.evaluate(() => {
+        const msearchLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="msearch"]'));
+        const shoppingLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="shopping"]'));
+        return {
+          url: location.href,
+          msearchCount: msearchLinks.length,
+          msearchHrefs: msearchLinks.slice(0, 3).map((a) => ({ href: a.href?.substring(0, 80), text: a.textContent?.trim().substring(0, 50) })),
+          shoppingHrefs: shoppingLinks.slice(0, 3).map((a) => ({ href: a.href?.substring(0, 80), text: a.textContent?.trim().substring(0, 50) })),
+        };
+      });
+      console.log('❌ 네이버 가격비교 더보기 링크 없음');
+      console.log('   [디버그] URL:', debug.url);
+      console.log('   [디버그] msearch 링크 수:', debug.msearchCount);
+      if (debug.msearchHrefs?.length) console.log('   [디버그] msearch 샘플:', debug.msearchHrefs);
       return;
     }
     await delay(800 + 400);
 
-    if (!page.url().includes('search.shopping.naver.com')) {
-      console.log('⚠️ 쇼핑탭 URL 미확인');
+    if (page.url().includes('shopping.naver.com/ns/home')) {
+      console.log('❌ shopping.naver.com/ns/home 로 잘못 이동됨 (네이버 가격비교 더보기 클릭 필요)');
+      return;
+    }
+    if (!page.url().includes('msearch.shopping.naver.com/search/all')) {
+      console.log('⚠️ msearch.shopping.naver.com/search/all 미진입:', page.url());
       return;
     }
 
@@ -119,64 +138,88 @@ async function main() {
     } catch {}
     await delay(400 + Math.random() * 400);
 
-    await humanScroll(page, 150 + Math.random() * 180);
-    await delay(400 + Math.random() * 500);
-
-    // 4. 캐탈로그 링크 클릭
-    console.log('📂 캐탈로그 상품 클릭 진입');
-    const catalogLinkRect = await page.evaluate((nvMid: string) => {
-      const link = document.querySelector<HTMLAnchorElement>(`a[href*="catalog/${nvMid}"], a[href*="/catalog/${nvMid}"]`);
-      if (!link) return null;
-      link.removeAttribute('target');
-      link.scrollIntoView({ block: 'center', behavior: 'auto' });
-      const r = link.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    }, CATALOG_NVMID);
+    // 4. 캐탈로그 링크 목록에서 찾아서 클릭 (nvMid, data-shp-contents-id, catalog/ 경로로 추적)
+    console.log('📂 캐탈로그 상품 목록에서 찾아서 클릭 (nvMid=' + CATALOG_NVMID + ')');
+    let catalogLinkRect: { x: number; y: number } | null = null;
+    for (let scrollAttempt = 0; scrollAttempt < 5; scrollAttempt++) {
+      catalogLinkRect = await page.evaluate((args: { nvMid: string; catId: string }) => {
+        const { nvMid, catId } = args;
+        const allLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href], a[data-shp-contents-id]'));
+        for (const link of allLinks) {
+          const href = link.getAttribute('href') || '';
+          const contentsId = link.getAttribute('data-shp-contents-id') || '';
+          const dtl = link.getAttribute('data-shp-contents-dtl') || '';
+          // nvMid, catId, catalog/, data-shp-contents-id로 추적
+          const matchNvMid =
+            href.includes(`nvMid=${nvMid}`) ||
+            href.includes(`nvMid%3D${nvMid}`) ||
+            href.includes(`catalog/${nvMid}`) ||
+            contentsId === nvMid ||
+            contentsId.endsWith(nvMid) ||
+            dtl.includes(`"value":"${nvMid}"`);
+          const matchCatId = catId && (href.includes(`catId=${catId}`) || href.includes(`catId%3D${catId}`));
+          if (matchNvMid || matchCatId) {
+            link.removeAttribute('target');
+            link.scrollIntoView({ block: 'center', behavior: 'auto' });
+            const r = link.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+          }
+        }
+        return null;
+      }, { nvMid: CATALOG_NVMID, catId: CATALOG_CATID });
+      if (catalogLinkRect) break;
+      await page.evaluate(() => window.scrollBy(0, 600));
+      await delay(800 + Math.random() * 400);
+    }
 
     if (!catalogLinkRect) {
-      console.log('❌ 캐탈로그 링크 없음 → 직접 URL 이동');
-      await page.goto(`https://search.shopping.naver.com/catalog/${CATALOG_NVMID}`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 15000,
-      });
-    } else {
-      await delay(300 + Math.random() * 400);
-      const catalogNavPromise = page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => null);
-      try {
-        await humanClickWithWander(page, catalogLinkRect.x, catalogLinkRect.y);
-      } catch (e) {
-        console.log('⚠️ 캐탈로그 클릭 실패:', (e as Error).message);
-      }
-      await catalogNavPromise;
-      await delay(1000 + Math.random() * 500);
+      console.log('❌ 캐탈로그 링크 없음 (쇼핑 검색 결과 목록에서 catalog/' + CATALOG_NVMID + ' 찾아서 클릭 필요)');
+      return;
+    }
+    await delay(300 + Math.random() * 400);
+    const catalogNavPromise = page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => null);
+    try {
+      await humanClickWithWander(page, catalogLinkRect.x, catalogLinkRect.y);
+    } catch (e) {
+      console.log('⚠️ 캐탈로그 클릭 실패:', (e as Error).message);
+      return;
+    }
+    await catalogNavPromise;
+    await delay(1000 + Math.random() * 500);
 
-      if (!page.url().includes('catalog')) {
-        console.log('⚠️ 캐탈로그 미진입 → 직접 URL 이동');
-        await page.goto(`https://search.shopping.naver.com/catalog/${CATALOG_NVMID}`, {
-          waitUntil: 'domcontentloaded',
-          timeout: 15000,
-        });
-        await delay(1500 + Math.random() * 500);
-      }
+    if (!page.url().includes('catalog')) {
+      console.log('❌ 캐탈로그 미진입 (목록에서 클릭 필요, 직접 URL 이동 불가)');
+      return;
     }
 
     // 5. 스크롤로 가격비교 목록(판매처 카드슬롯) 로드
     console.log('📜 단계적 스크롤 → 판매처 목록 노출');
-    for (let i = 0; i < 5; i++) {
-      await page.evaluate(() => window.scrollBy(0, 500));
-      await delay(700 + Math.random() * 400);
-    }
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await delay(1500 + Math.random() * 800);
+    const doScroll = async () => {
+      for (let i = 0; i < 8; i++) {
+        await page.evaluate(() => window.scrollBy(0, 500));
+        await delay(800 + Math.random() * 500);
+      }
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await delay(2500 + Math.random() * 1000);
+    };
 
-    // 6. 지정 상품(11829749361) 링크 찾아서 클릭 → 상품 페이지 진입
-    console.log('🛍️ 지정 상품 클릭 → 상품 페이지 진입');
-    const productLinkRect = await page.evaluate((targetId: string) => {
-      const items = Array.from(
-        document.querySelectorAll<HTMLAnchorElement>(
-          '.productList_list_seller__MmlUy li .productList_inner__UH7Oa .productList_product__Y0LS_ a[data-shp-contents-dtl]'
-        )
-      );
+    let productLinkRect: { x: number; y: number } | null = null;
+    for (let retry = 0; retry < 3; retry++) {
+      try {
+        await doScroll();
+        if (!page.url().includes('catalog')) {
+          await page.goto(`https://search.shopping.naver.com/catalog/${CATALOG_NVMID}`, {
+            waitUntil: 'domcontentloaded',
+            timeout: 15000,
+          });
+          await delay(2000);
+          continue;
+        }
+        // 6. 지정 상품 링크 찾기
+        console.log('🛍️ 지정 상품 클릭 → 상품 페이지 진입');
+        productLinkRect = await page.evaluate((targetId: string) => {
+      // 방법1: data-shp-contents-dtl에서 chnl_prod_no 매칭 (스마트스토어)
+      const items = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[data-shp-contents-dtl]'));
       for (const item of items) {
         const dtl = item.getAttribute('data-shp-contents-dtl');
         if (!dtl) continue;
@@ -190,15 +233,56 @@ async function main() {
             const r = item.getBoundingClientRect();
             return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
           }
+          // 외부몰: dtl 전체에 targetId 또는 boribori 포함
+          const dtlStr = JSON.stringify(parsed);
+          if (dtlStr.includes(targetId) || dtlStr.includes('boribori')) {
+            item.removeAttribute('target');
+            item.scrollIntoView({ block: 'center', behavior: 'auto' });
+            const r = item.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+          }
         } catch {}
       }
+      // 방법2: href에 상품 ID 포함 (외부몰 보리보리 등)
+      const allLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href]'));
+      for (const a of allLinks) {
+        const href = a.getAttribute('href') || '';
+        if (href.includes(targetId) || href.includes('boribori')) {
+          a.removeAttribute('target');
+          a.scrollIntoView({ block: 'center', behavior: 'auto' });
+          const r = a.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+      }
       return null;
-    }, TARGET_PRODUCT_ID);
+        }, TARGET_PRODUCT_ID);
+        break;
+      } catch (e: unknown) {
+        const msg = (e as Error).message || '';
+        if (msg.includes('Execution context was destroyed') || msg.includes('Target closed')) {
+          console.log(`⚠️ 실행 컨텍스트 손실 (재시도 ${retry + 1}/3)`);
+          await delay(1500 + Math.random() * 1000);
+          if (retry < 2) {
+            try {
+              if (!page.url().includes('catalog')) {
+                await page.goto(`https://search.shopping.naver.com/catalog/${CATALOG_NVMID}`, {
+                  waitUntil: 'domcontentloaded',
+                  timeout: 15000,
+                });
+              } else {
+                await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+              }
+              await delay(2000);
+            } catch {}
+          }
+        } else {
+          throw e;
+        }
+      }
+    }
 
     if (!productLinkRect) {
-      console.log('❌ 지정 상품 링크 없음 (가격비교 목록에 없을 수 있음)');
-      console.log('   URL:', page.url());
-      await delay(10000);
+      console.log('❌ 지정 상품 링크 없음 (캐탈로그 가격비교 목록에서 찾아서 클릭 필요)');
       return;
     }
 
